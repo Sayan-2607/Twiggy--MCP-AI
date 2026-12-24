@@ -23,9 +23,14 @@ import type {
 
 // Keep auth Bearer token strictly in memory (never in localStorage or URLs)
 let memoryToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
 }
 
 export function getAuthToken(): string | null {
@@ -64,6 +69,10 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError('Unexpected server response.', res.status);
   }
   if (!res.ok) {
+    if (res.status === 401 && memoryToken && !path.startsWith('/api/auth/')) {
+      memoryToken = null;
+      onUnauthorizedHandler?.();
+    }
     throw new ApiError(
       typeof json.message === 'string' ? json.message : `Request failed (${res.status})`,
       res.status,

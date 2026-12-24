@@ -28,7 +28,7 @@ import { McpConsoleView } from './components/McpConsoleView';
 import { OrderGuardModal } from './components/OrderGuardModal';
 import { OrdersView } from './components/OrdersView';
 import { ProfileView } from './components/ProfileView';
-import { api } from './lib/api';
+import { api, setUnauthorizedHandler } from './lib/api';
 import type {
   CartDTO,
   DatasetStatsDTO,
@@ -85,6 +85,21 @@ export default function App() {
       .then((h) => setGeminiConfigured(h.geminiConfigured))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      setCart(null);
+      setGroups([]);
+      setActiveGroupId(null);
+      setOrders([]);
+      setSelectedOrderId(null);
+      setPreview(null);
+      setCartDrawerOpen(false);
+      showToast('Your session expired or the server restarted. Please sign in again or start a Guest Session.', 'error');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [showToast]);
 
   const refreshCart = useCallback(async (groupRoomId?: string | null) => {
     if (!user) return;

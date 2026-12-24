@@ -512,6 +512,7 @@ var TwiggyStore = class {
     this.conversations = /* @__PURE__ */ new Map();
     this.evalRuns = [];
     this.orderListeners = /* @__PURE__ */ new Map();
+    this.revokedTokenHashes = /* @__PURE__ */ new Set();
     const rawRestaurants = JSON.parse(fs.readFileSync(RESTAURANTS_FILE, "utf8"));
     const rawDishes = JSON.parse(fs.readFileSync(DISHES_FILE, "utf8"));
     const rawIntents = JSON.parse(fs.readFileSync(INTENTS_FILE, "utf8"));
@@ -711,15 +712,43 @@ var TwiggyStore = class {
     if (!verifyPassword(password, user.passwordHash, user.passwordSalt)) return null;
     return user;
   }
+  getSigningSecret() {
+    const s = process.env.SESSION_SECRET?.trim();
+    return s && s.length >= 16 ? s : null;
+  }
   createSession(userId, isEval = false) {
+    const now = Date.now();
+    const expiresAtMs = now + (isEval ? 1e3 * 60 * 60 : SESSION_TTL_MS);
+    const signingSecret = this.getSigningSecret();
+    const user = this.usersById.get(userId);
+    if (signingSecret && user && !isEval) {
+      const payload = Buffer.from(
+        JSON.stringify({
+          uid: user.id,
+          email: user.email,
+          name: user.name,
+          city: user.city,
+          deliveryAddress: user.deliveryAddress,
+          diet: user.diet,
+          jainOptions: user.jainOptions,
+          allergens: user.allergens,
+          budget: user.budget,
+          spicePreference: user.spicePreference,
+          exp: expiresAtMs,
+          n: crypto.randomBytes(8).toString("base64url")
+        }),
+        "utf8"
+      ).toString("base64url");
+      const sig = crypto.createHmac("sha256", signingSecret).update(payload).digest("base64url");
+      return `tws_${payload}.${sig}`;
+    }
     const rawToken = `twg_${crypto.randomBytes(24).toString("base64url")}`;
     const tokenHash = sha256(rawToken);
-    const now = Date.now();
     const session = {
       tokenHash,
       userId,
       createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + (isEval ? 1e3 * 60 * 60 : SESSION_TTL_MS)).toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
       isEval
     };
     this.sessionsByHash.set(tokenHash, session);
@@ -728,17 +757,73 @@ var TwiggyStore = class {
   }
   resolveToken(rawToken) {
     if (!rawToken) return null;
-    const tokenHash = sha256(rawToken.trim());
-    const session = this.sessionsByHash.get(tokenHash);
-    if (!session) return null;
-    if (new Date(session.expiresAt).getTime() <= Date.now()) {
-      this.sessionsByHash.delete(tokenHash);
-      return null;
+    const trimmed = rawToken.trim();
+    const tokenHash = sha256(trimmed);
+    if (this.revokedTokenHashes.has(tokenHash)) return null;
+    let session = this.sessionsByHash.get(tokenHash);
+    if (!session && !trimmed.startsWith("tws_")) {
+      this.loadState();
+      session = this.sessionsByHash.get(tokenHash);
     }
-    return this.usersById.get(session.userId) ?? null;
+    if (session) {
+      if (new Date(session.expiresAt).getTime() <= Date.now()) {
+        this.sessionsByHash.delete(tokenHash);
+        return null;
+      }
+      return this.usersById.get(session.userId) ?? null;
+    }
+    const signingSecret = this.getSigningSecret();
+    if (signingSecret && trimmed.startsWith("tws_")) {
+      const rest = trimmed.slice(4);
+      const dotIdx = rest.indexOf(".");
+      if (dotIdx <= 0) return null;
+      const payloadB64 = rest.slice(0, dotIdx);
+      const sigB64 = rest.slice(dotIdx + 1);
+      const expected = crypto.createHmac("sha256", signingSecret).update(payloadB64).digest("base64url");
+      const sigBuf = Buffer.from(sigB64);
+      const expBuf = Buffer.from(expected);
+      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        return null;
+      }
+      try {
+        const claims = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+        if (!claims.uid || typeof claims.exp !== "number" || claims.exp <= Date.now()) return null;
+        const existing = this.usersById.get(claims.uid);
+        if (existing) return existing;
+        const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+        const { hash, salt } = hashPassword(crypto.randomBytes(24).toString("hex"));
+        const rehydrated = {
+          id: claims.uid,
+          email: claims.email,
+          name: claims.name,
+          city: claims.city,
+          deliveryAddress: claims.deliveryAddress,
+          lat: null,
+          lng: null,
+          diet: claims.diet,
+          jainOptions: claims.jainOptions,
+          allergens: normalizeAllergenList(claims.allergens ?? []),
+          budget: claims.budget ?? null,
+          spicePreference: claims.spicePreference ?? 2,
+          preferences: emptyPreferences(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          passwordHash: hash,
+          passwordSalt: salt
+        };
+        this.usersById.set(rehydrated.id, rehydrated);
+        this.usersByEmail.set(rehydrated.email.toLowerCase(), rehydrated.id);
+        this.ensureUserCart(rehydrated.id);
+        return rehydrated;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
   revokeToken(rawToken) {
     const tokenHash = sha256(rawToken.trim());
+    this.revokedTokenHashes.add(tokenHash);
     this.sessionsByHash.delete(tokenHash);
     this.persistState();
   }
