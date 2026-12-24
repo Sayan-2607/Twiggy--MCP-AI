@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "public/assets/aistudio/**",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index.mjs" },
+    { "source": "/mcp", "destination": "/api/index.mjs" },
+    { "source": "/((?!api/|mcp$|assets/).*)", "destination": "/index.html" }
+  ]
+}

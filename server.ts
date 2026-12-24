@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { runGenieAgentTurn } from './server/agent.ts';
 import { runEvaluationSuite } from './server/evaluator.ts';
@@ -42,6 +42,7 @@ declare global {
 const app = express();
 const PORT = Number(process.env.PORT ?? 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
 // Basic hardening headers
 app.use((_req, res, next) => {
@@ -783,7 +784,8 @@ app.post('/api/intelligence/ingredient-detective', requireAuth, (req, res) => {
 
 // ---------- Frontend Serving (Vite Dev Middleware vs Production Dist) ----------
 async function start() {
-  if (!IS_PROD) {
+  if (!IS_PROD && !IS_VERCEL) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -833,7 +835,17 @@ async function start() {
   });
 }
 
-start().catch((err) => {
-  console.error('Failed to start Twiggy Genie server:', err);
-  process.exit(1);
-});
+const isDirectExecution =
+  !IS_VERCEL &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  start().catch((err) => {
+    console.error('Failed to start Twiggy Genie server:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   CartDTO,
   CartItem,
@@ -114,10 +116,30 @@ interface PersistedState {
   evalRuns: EvalRunDTO[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'twiggy-genie-data')
+  : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'twiggy-store.json');
-const DATASET_DIR = path.resolve(process.cwd(), 'public', 'assets', 'aistudio');
 
+function resolveDatasetDir(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(process.cwd(), 'public', 'assets', 'aistudio'),
+    path.resolve(process.cwd(), 'dist', 'assets', 'aistudio'),
+    path.resolve(here, '..', 'public', 'assets', 'aistudio'),
+    path.resolve(here, '..', 'dist', 'assets', 'aistudio'),
+    path.resolve(here, 'public', 'assets', 'aistudio'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'restaurants_4b5456c2.json'))) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
+
+const DATASET_DIR = resolveDatasetDir();
 const RESTAURANTS_FILE = path.join(DATASET_DIR, 'restaurants_4b5456c2.json');
 const DISHES_FILE = path.join(DATASET_DIR, 'dishes_c83e1dea.json');
 const INTENTS_FILE = path.join(DATASET_DIR, 'intents_9135aee9.json');
