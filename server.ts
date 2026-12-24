@@ -243,7 +243,10 @@ app.patch('/api/profile', requireAuth, (req, res) => {
     return;
   }
   const updated = store.updateUserProfile(req.authUser!.id, parsed.data);
-  res.json({ ok: true, data: toPublicProfile(updated) });
+  const refreshedToken = req.authToken?.startsWith('tws_')
+    ? store.createSession(updated.id)
+    : undefined;
+  res.json({ ok: true, data: toPublicProfile(updated), ...(refreshedToken ? { token: refreshedToken } : {}) });
 });
 
 // ---------- Restaurants & Menus (public browse + enhanced safety when authenticated) ----------

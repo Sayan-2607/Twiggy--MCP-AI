@@ -713,8 +713,20 @@ var TwiggyStore = class {
     return user;
   }
   getSigningSecret() {
-    const s = process.env.SESSION_SECRET?.trim();
-    return s && s.length >= 16 ? s : null;
+    const explicit = process.env.SESSION_SECRET?.trim();
+    if (explicit && explicit.length >= 16) return explicit;
+    if (process.env.VERCEL) {
+      const material = [
+        process.env.GEMINI_API_KEY?.trim() ?? "",
+        process.env.VERCEL_PROJECT_ID?.trim() ?? "",
+        process.env.VERCEL_ORG_ID?.trim() ?? "",
+        process.env.VERCEL_DEPLOYMENT_ID?.trim() ?? ""
+      ].filter(Boolean).join(":");
+      if (material.length > 0) {
+        return crypto.createHash("sha256").update(`twiggy-genie-session-v1:${material}`).digest("hex");
+      }
+    }
+    return null;
   }
   createSession(userId, isEval = false) {
     const now = Date.now();
@@ -3479,7 +3491,8 @@ app.patch("/api/profile", requireAuth, (req, res) => {
     return;
   }
   const updated = store.updateUserProfile(req.authUser.id, parsed.data);
-  res.json({ ok: true, data: toPublicProfile(updated) });
+  const refreshedToken = req.authToken?.startsWith("tws_") ? store.createSession(updated.id) : void 0;
+  res.json({ ok: true, data: toPublicProfile(updated), ...refreshedToken ? { token: refreshedToken } : {} });
 });
 app.get("/api/restaurants", optionalAuth, (req, res) => {
   const viewer = req.authUser ?? {

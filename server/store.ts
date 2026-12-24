@@ -468,8 +468,25 @@ class TwiggyStore {
   private revokedTokenHashes = new Set<string>();
 
   private getSigningSecret(): string | null {
-    const s = process.env.SESSION_SECRET?.trim();
-    return s && s.length >= 16 ? s : null;
+    const explicit = process.env.SESSION_SECRET?.trim();
+    if (explicit && explicit.length >= 16) return explicit;
+    if (process.env.VERCEL) {
+      const material = [
+        process.env.GEMINI_API_KEY?.trim() ?? '',
+        process.env.VERCEL_PROJECT_ID?.trim() ?? '',
+        process.env.VERCEL_ORG_ID?.trim() ?? '',
+        process.env.VERCEL_DEPLOYMENT_ID?.trim() ?? '',
+      ]
+        .filter(Boolean)
+        .join(':');
+      if (material.length > 0) {
+        return crypto
+          .createHash('sha256')
+          .update(`twiggy-genie-session-v1:${material}`)
+          .digest('hex');
+      }
+    }
+    return null;
   }
 
   public createSession(userId: string, isEval = false): string {

@@ -159,10 +159,11 @@ export const api = {
     spicePreference: number;
     preferences: Partial<UserPreferences>;
   }>) {
-    const r = await apiRequest<{ ok: boolean; data: UserProfile }>('/api/profile', {
+    const r = await apiRequest<{ ok: boolean; data: UserProfile; token?: string }>('/api/profile', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
+    if (r.token) setAuthToken(r.token);
     return r.data;
   },
 
